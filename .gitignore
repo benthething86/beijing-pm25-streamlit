@@ -1,0 +1,23 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Environment variables & secrets (jangan pernah commit token/kunci API)
+.env
+.streamlit/secrets.toml
+
+# File sementara & log
+*.log
+*.tmp
