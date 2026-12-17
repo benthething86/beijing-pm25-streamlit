@@ -16,7 +16,8 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 st.set_page_config(
-    page_title="Analisis & Prediksi Beijing PM2.5",
+    page_title="Air Quality (Beijing PM2.5)",
+    page_icon=":material/air:",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -29,7 +30,6 @@ DEFAULT_DATA_PATHS = [
 ]
 
 TARGET_COL = "pm2.5"
-RAW_NUMERIC_FEATURES = ["month", "day", "hour", "DEWP", "TEMP", "PRES", "Iws", "Is", "Ir"]
 MODEL_NUMERIC_FEATURES = [
     "day",
     "DEWP",
@@ -92,7 +92,7 @@ def add_cyclical_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def build_preprocessor(use_pca: bool = False, n_components: int = 8) -> ColumnTransformer | Pipeline:
+def build_preprocessor(use_pca: bool = False, n_components: int = 8):
     """Pipeline preprocessing standar: imputasi, scaling, one-hot encoding, dan opsi PCA."""
     num_pipe = Pipeline(
         steps=[
@@ -300,8 +300,6 @@ def fit_all_models(
         ]
     ).sort_values("MAE")
 
-    best_model_name = metrics_df.iloc[0]["Model"]
-
     return {
         "n_train": len(X_train),
         "n_test": len(X_test),
@@ -309,13 +307,13 @@ def fit_all_models(
         "results": results,
         "pipelines": fitted_pipelines,
         "metrics_df": metrics_df.reset_index(drop=True),
-        "best_model_name": best_model_name,
+        "best_model_name": metrics_df.iloc[0]["Model"],
         "tuning_info": tuning_info,
     }
 
 
 def validate_and_predict_batch(model_pipeline, input_df: pd.DataFrame) -> pd.DataFrame:
-    """Menvalidasi kolom fitur yang diperlukan dan menghasilkan prediksi batch PM2.5."""
+    """Memvalidasi kolom fitur wajib dan menghasilkan prediksi batch PM2.5."""
     required = ["month", "day", "hour", "DEWP", "TEMP", "PRES", "Iws", "Is", "Ir", "cbwd"]
     missing = [c for c in required if c not in input_df.columns]
     if missing:
@@ -331,6 +329,16 @@ def validate_and_predict_batch(model_pipeline, input_df: pd.DataFrame) -> pd.Dat
     return out_df
 
 
+def get_model_config() -> tuple[str, float, bool, int]:
+    """Mengambil konfigurasi modeling global dari session_state."""
+    return (
+        st.session_state.get("split_mode", "Kronologis (2010–2013 Train, 2014 Test)"),
+        st.session_state.get("test_ratio", 0.2),
+        st.session_state.get("use_pca_model", False),
+        st.session_state.get("n_pca_components", 8),
+    )
+
+
 # ==================== MUAT DATA ====================
 try:
     raw_df, data_source = load_dataset()
@@ -338,42 +346,9 @@ except FileNotFoundError as exc:
     st.error(str(exc))
     st.stop()
 
-# ==================== SIDEBAR NAVIGASI ====================
-st.sidebar.title("Navigasi Aplikasi")
-menu = st.sidebar.radio(
-    "Pilih Halaman",
-    options=[
-        "Beranda",
-        "Tentang Dataset",
-        "EDA",
-        "Pengolahan & Model",
-        "Penerapan Prediksi",
-        "Kesimpulan & Saran",
-    ],
-)
 
-st.sidebar.divider()
-st.sidebar.subheader("Pengaturan Model Global")
-split_mode = st.sidebar.selectbox(
-    "Skema Pembagian Data",
-    options=[
-        "Kronologis (2010–2013 Train, 2014 Test)",
-        "Random Split",
-    ],
-    help="Kronologis disarankan untuk data time series agar terhindar dari data leakage.",
-)
-test_ratio = st.sidebar.slider(
-    "Proporsi Test (Random Split)", 0.1, 0.4, 0.2, 0.05
-)
-use_pca_model = st.sidebar.checkbox("Gunakan PCA pada Modeling", value=False)
-n_pca_components = st.sidebar.slider(
-    "Jumlah Komponen PCA", 3, len(MODEL_NUMERIC_FEATURES), 8
-)
-st.sidebar.caption(f"Sumber data: `{data_source}`")
-
-
-# ==================== 1. BERANDA ====================
-if menu == "Beranda":
+# ==================== DEFINISI HALAMAN ====================
+def page_beranda():
     st.title("Analisis Kualitas Udara & Prediksi PM2.5 Beijing")
     st.write(
         "Aplikasi web interaktif berbasis **Streamlit** untuk eksplorasi data meteorologi, "
@@ -393,19 +368,18 @@ if menu == "Beranda":
     s1.info("**1. Tentang Dataset**\n\nStruktur, kamus kolom, dan sampel observasi 2010–2014.")
     s2.info("**2. EDA**\n\nKualitas data, statistik, distribusi, tren waktu, dan korelasi.")
     s3.info("**3. Pengolahan & Model**\n\nFeature engineering siklikal, PCA, tuning, dan evaluasi.")
-    s4.info("**4. Prediksi**\n\nInferensi satuan interaktif dan batch upload CSV.")
+    s4.info("**4. Penerapan**\n\nPrediksi satu kondisi dan batch upload CSV.")
     s5.info("**5. Kesimpulan**\n\nTemuan utama, keterbatasan, dan saran pengembangan.")
 
     st.subheader("Pendekatan Terbaik untuk Dataset Ini")
     st.markdown(
         "- **Validasi Kronologis (Anti Data Leakage):** Data 2010–2013 digunakan sebagai data latih dan tahun 2014 sebagai data uji karena observasi bersifat *hourly time series*.\n"
-        "- **Feature Engineering Siklikal:** Transformasi `hour` dan `month` ke koordinat `sin`/`cos` agar sifat siklikal waktu (jam 23 berdekatan dengan jam 0, Desember berdekatan dengan Januari) tetap terjaga.\n"
-        "- **Algoritma Utama `HistGradientBoostingRegressor`:** Menangkap hubungan non-linear antar variabel meteorologi dengan kecepatan latih tinggi dan penggunaan memori yang aman untuk hosting gratis di Streamlit Community Cloud."
+        "- **Feature Engineering Siklikal:** Transformasi `hour` dan `month` ke koordinat `sin`/`cos` agar sifat siklikal waktu tetap terjaga.\n"
+        "- **Algoritma Utama `HistGradientBoostingRegressor`:** Menangkap hubungan non-linear antar variabel meteorologi dengan kecepatan latih tinggi dan penggunaan memori aman untuk Streamlit Community Cloud."
     )
 
 
-# ==================== 2. TENTANG DATASET ====================
-elif menu == "Tentang Dataset":
+def page_dataset():
     st.title("Tentang Dataset Beijing PM2.5")
     st.write(
         "Dataset `PRSA_data_2010.1.1-2014.12.31.csv` berisi rekaman per jam mengenai "
@@ -427,9 +401,8 @@ elif menu == "Tentang Dataset":
     st.dataframe(raw_df.head(n_rows), use_container_width=True)
 
 
-# ==================== 3. EDA ====================
-elif menu == "EDA":
-    st.title("Exploratory Data Analysis (EDA)")
+def page_eda():
+    st.title("Eksplorasi Data (EDA)")
 
     col_f1, col_f2, col_f3 = st.columns(3)
     with col_f1:
@@ -451,7 +424,7 @@ elif menu == "EDA":
 
     if df_eda.empty:
         st.warning("Data kosong setelah filter diterapkan.")
-        st.stop()
+        return
 
     t_qual, t_stat, t_dist, t_time, t_corr = st.tabs(
         [
@@ -578,316 +551,327 @@ elif menu == "EDA":
         plt.close(fig_c)
 
 
-# ==================== 4. PENGOLAHAN & MODEL ====================
-elif menu == "Pengolahan & Model":
-    st.title("Pengolahan Data & Pemodelan Machine Learning")
+def page_preprocessing():
+    st.title("Preprocessing & Feature Engineering")
+    split_mode, test_ratio, _, _ = get_model_config()
 
-    tab_prep, tab_pca, tab_opt, tab_eval = st.tabs(
-        [
-            "Preprocessing",
-            "Reduksi Dimensi (PCA)",
-            "Teknik Optimasi",
-            "Modeling & Evaluasi",
-        ]
+    with st.expander("Konfigurasi Split Data", expanded=False):
+        split_mode = st.selectbox(
+            "Skema Pembagian Data",
+            options=["Kronologis (2010–2013 Train, 2014 Test)", "Random Split"],
+            index=0 if split_mode.startswith("Kronologis") else 1,
+            key="split_mode",
+        )
+        test_ratio = st.slider(
+            "Proporsi Test (Random Split)", 0.1, 0.4, float(test_ratio), 0.05, key="test_ratio"
+        )
+
+    X_train, X_test, _, _, clean_fe = split_dataset(raw_df, split_mode, test_ratio)
+
+    p1, p2, p3, p4 = st.columns(4)
+    p1.metric("Baris Awal", f"{len(raw_df):,}")
+    p2.metric("Setelah Drop NaN Target", f"{len(clean_fe):,}")
+    p3.metric("Data Train", f"{len(X_train):,}")
+    p4.metric("Data Test", f"{len(X_test):,}")
+
+    st.markdown(
+        "1. **Pembersihan Target:** Baris tanpa nilai `pm2.5` (2.067 baris / 4,72%) dihapus agar proses pelatihan tidak bias.\n"
+        "2. **Encoding Siklikal Waktu:** Kolom `hour` dan `month` dikonversi menjadi `hour_sin`, `hour_cos`, `month_sin`, dan `month_cos`.\n"
+        "3. **Imputasi & Scaling:** Fitur numerik diproses menggunakan `SimpleImputer(strategy='median')` dan `StandardScaler()` di dalam `Pipeline` (fit hanya pada data train).\n"
+        "4. **One-Hot Encoding:** Kolom kategorikal `cbwd` (`NW`, `NE`, `SE`, `cv`) dienkode dengan `OneHotEncoder(handle_unknown='ignore')`.\n"
+        f"5. **Skema Split Aktif:** `{split_mode}`."
     )
 
-    X_train, X_test, y_train, y_test, clean_fe = split_dataset(
-        raw_df, split_mode, test_ratio
+    st.subheader("Pratinjau Data Latih Setelah Feature Engineering")
+    st.dataframe(X_train.head(15), use_container_width=True)
+
+
+def page_pca():
+    st.title("Reduksi Dimensi (PCA)")
+    pca_res = run_pca_analysis(raw_df)
+    exp = pca_res["explained_ratio"]
+    cum = pca_res["cumulative_ratio"]
+    comp_idx = np.arange(1, len(exp) + 1)
+
+    c_p1, c_p2 = st.columns([1.4, 1])
+    with c_p1:
+        fig_scree, ax_scree = plt.subplots(figsize=(7, 3.8))
+        ax_scree.bar(comp_idx, exp * 100, alpha=0.75, color="#457B9D", label="Per Komponen (%)")
+        ax_scree.plot(comp_idx, cum * 100, marker="o", color="#E63946", label="Kumulatif (%)")
+        ax_scree.axhline(90, color="gray", linestyle="--", linewidth=1, label="Ambang 90%")
+        ax_scree.set_xticks(comp_idx)
+        ax_scree.set_xlabel("Principal Component")
+        ax_scree.set_ylabel("Explained Variance (%)")
+        ax_scree.set_title("Scree Plot Explained Variance Ratio")
+        ax_scree.legend()
+        st.pyplot(fig_scree)
+        plt.close(fig_scree)
+    with c_p2:
+        var_df = pd.DataFrame(
+            {
+                "Komponen": [f"PC{i}" for i in comp_idx],
+                "Variance (%)": np.round(exp * 100, 2),
+                "Kumulatif (%)": np.round(cum * 100, 2),
+            }
+        )
+        st.dataframe(var_df, use_container_width=True, hide_index=True)
+
+    st.subheader("Kontribusi Fitur (Loadings PC1–PC3)")
+    st.dataframe(pca_res["loadings"], use_container_width=True)
+
+    rng = np.random.default_rng(42)
+    idx_sample = rng.choice(len(pca_res["y"]), size=min(2500, len(pca_res["y"])), replace=False)
+    fig_2d, ax_2d = plt.subplots(figsize=(8, 4.2))
+    sc = ax_2d.scatter(
+        pca_res["X_pca_2d"][idx_sample, 0],
+        pca_res["X_pca_2d"][idx_sample, 1],
+        c=pca_res["y"][idx_sample],
+        cmap="viridis",
+        s=12,
+        alpha=0.55,
+    )
+    plt.colorbar(sc, ax=ax_2d, label="pm2.5 (µg/m³)")
+    ax_2d.set_xlabel("PC1")
+    ax_2d.set_ylabel("PC2")
+    ax_2d.set_title("Proyeksi PCA 2D Fitur Numerik (Sampel 2.500 Observasi)")
+    st.pyplot(fig_2d)
+    plt.close(fig_2d)
+
+    n_for_90 = int(np.argmax(cum >= 0.90) + 1)
+    st.info(
+        f"Dibutuhkan **{n_for_90} komponen utama** untuk mempertahankan minimal 90% variansi "
+        f"dari {len(MODEL_NUMERIC_FEATURES)} fitur numerik."
     )
 
-    with tab_prep:
-        st.subheader("Pipeline Preprocessing & Feature Engineering")
-        p1, p2, p3, p4 = st.columns(4)
-        p1.metric("Baris Awal", f"{len(raw_df):,}")
-        p2.metric("Baris Setelah Drop NaN Target", f"{len(clean_fe):,}")
-        p3.metric("Data Train", f"{len(X_train):,}")
-        p4.metric("Data Test", f"{len(X_test):,}")
 
-        st.markdown(
-            "1. **Pembersihan Target:** Baris tanpa nilai `pm2.5` (2.067 baris) dihapus agar proses pelatihan tidak bias terhadap nilai imputasi target.\n"
-            "2. **Encoding Siklikal Waktu:** Kolom `hour` dan `month` dikonversi menjadi `hour_sin`, `hour_cos`, `month_sin`, dan `month_cos`.\n"
-            "3. **Imputasi & Scaling:** Fitur numerik diproses menggunakan `SimpleImputer(strategy='median')` dan `StandardScaler()` di dalam `Pipeline` (fit hanya pada data train).\n"
-            "4. **One-Hot Encoding:** Kolom kategorikal `cbwd` (`NW`, `NE`, `SE`, `cv`) dienkode dengan `OneHotEncoder(handle_unknown='ignore')`.\n"
-            f"5. **Skema Split Aktif:** `{split_mode}`."
-        )
-        st.subheader("Contoh Data Setelah Feature Engineering")
-        st.dataframe(X_train.head(10), use_container_width=True)
+def page_optimization():
+    st.title("Teknik Optimasi (HistGradientBoosting)")
+    split_mode, test_ratio, use_pca_model, n_pca_components = get_model_config()
 
-    with tab_pca:
-        st.subheader("Analisis Reduksi Dimensi Menggunakan PCA")
-        pca_res = run_pca_analysis(raw_df)
-        exp = pca_res["explained_ratio"]
-        cum = pca_res["cumulative_ratio"]
-        comp_idx = np.arange(1, len(exp) + 1)
+    st.write(
+        "Optimasi hyperparameter dilakukan menggunakan **RandomizedSearchCV** (8 kombinasi kandidat) "
+        "dengan validasi silang **TimeSeriesSplit (3 fold)** pada model terbaik "
+        "`HistGradientBoostingRegressor`. Metode ini cepat, hemat memori di Streamlit Cloud, "
+        "dan tetap menghormati urutan waktu data."
+    )
 
-        c_p1, c_p2 = st.columns([1.4, 1])
-        with c_p1:
-            fig_scree, ax_scree = plt.subplots(figsize=(7, 3.8))
-            ax_scree.bar(comp_idx, exp * 100, alpha=0.75, color="#457B9D", label="Per Komponen (%)")
-            ax_scree.plot(comp_idx, cum * 100, marker="o", color="#E63946", label="Kumulatif (%)")
-            ax_scree.axhline(90, color="gray", linestyle="--", linewidth=1, label="Ambang 90%")
-            ax_scree.set_xticks(comp_idx)
-            ax_scree.set_xlabel("Principal Component")
-            ax_scree.set_ylabel("Explained Variance (%)")
-            ax_scree.set_title("Scree Plot Explained Variance Ratio")
-            ax_scree.legend()
-            st.pyplot(fig_scree)
-            plt.close(fig_scree)
-        with c_p2:
-            var_df = pd.DataFrame(
-                {
-                    "Komponen": [f"PC{i}" for i in comp_idx],
-                    "Variance (%)": np.round(exp * 100, 2),
-                    "Kumulatif (%)": np.round(cum * 100, 2),
-                }
-            )
-            st.dataframe(var_df, use_container_width=True, hide_index=True)
-
-        st.subheader("Kontribusi Fitur (Loadings PC1–PC3)")
-        st.dataframe(pca_res["loadings"], use_container_width=True)
-
-        # Scatter 2D dengan sampling ringan agar rendering cepat di cloud
-        rng = np.random.default_rng(42)
-        idx_sample = rng.choice(len(pca_res["y"]), size=min(2500, len(pca_res["y"])), replace=False)
-        fig_2d, ax_2d = plt.subplots(figsize=(8, 4.2))
-        sc = ax_2d.scatter(
-            pca_res["X_pca_2d"][idx_sample, 0],
-            pca_res["X_pca_2d"][idx_sample, 1],
-            c=pca_res["y"][idx_sample],
-            cmap="viridis",
-            s=12,
-            alpha=0.55,
-        )
-        plt.colorbar(sc, ax=ax_2d, label="pm2.5 (µg/m³)")
-        ax_2d.set_xlabel("PC1")
-        ax_2d.set_ylabel("PC2")
-        ax_2d.set_title("Proyeksi PCA 2D Fitur Numerik (Sampel 2.500 Observasi)")
-        st.pyplot(fig_2d)
-        plt.close(fig_2d)
-
-        n_for_90 = int(np.argmax(cum >= 0.90) + 1)
-        st.info(
-            f"Dibutuhkan **{n_for_90} komponen utama** untuk mempertahankan minimal 90% variansi "
-            f"dari {len(MODEL_NUMERIC_FEATURES)} fitur numerik. Anda dapat mengaktifkan opsi "
-            "**Gunakan PCA pada Modeling** di sidebar untuk membandingkan dampaknya terhadap akurasi model."
+    with st.expander("Opsi PCA pada Optimasi & Modeling", expanded=False):
+        use_pca_model = st.checkbox("Aktifkan PCA pada pipeline model", value=use_pca_model, key="use_pca_model")
+        n_pca_components = st.slider(
+            "Jumlah komponen PCA", 3, len(MODEL_NUMERIC_FEATURES), n_pca_components, key="n_pca_components"
         )
 
-    with tab_opt:
-        st.subheader("Optimasi Hyperparameter (RandomizedSearchCV + TimeSeriesSplit)")
-        st.write(
-            "Teknik optimasi yang diterapkan menggunakan **RandomizedSearchCV** (8 kombinasi kandidat) "
-            "dengan validasi silang **TimeSeriesSplit (3 fold)** pada model terbaik "
-            "`HistGradientBoostingRegressor`. Pendekatan ini ringan untuk server cloud gratis "
-            "dan tetap menghormati urutan kronologis data."
-        )
-        run_opt_btn = st.button("Jalankan Optimasi Hyperparameter", type="primary")
-        if run_opt_btn:
-            st.session_state["run_tuning"] = True
+    if st.button("Jalankan Optimasi Hyperparameter", type="primary"):
+        st.session_state["run_tuning"] = True
 
-        active_tuning = st.session_state.get("run_tuning", False)
-        if active_tuning:
-            with st.spinner("Menjalankan RandomizedSearchCV..."):
-                bundle = fit_all_models(
-                    raw_df, split_mode, test_ratio, use_pca_model, n_pca_components, run_tuning=True
-                )
-            st.success("Optimasi selesai dijalankan.")
-            info = bundle["tuning_info"]
-            st.subheader("Parameter Terbaik")
-            st.json(info["best_params"])
-            st.subheader("Ringkasan Hasil Cross-Validation")
-            st.dataframe(info["cv_table"], use_container_width=True, hide_index=True)
-
-            base_m = bundle["results"]["HistGradientBoosting"]
-            tuned_m = bundle["results"]["HistGradientBoosting (Tuned)"]
-            comp_df = pd.DataFrame(
-                {
-                    "Kondisi": ["Default", "Tuned"],
-                    "MAE": [round(base_m["MAE"], 2), round(tuned_m["MAE"], 2)],
-                    "RMSE": [round(base_m["RMSE"], 2), round(tuned_m["RMSE"], 2)],
-                    "R²": [round(base_m["R2"], 4), round(tuned_m["R2"], 4)],
-                }
-            )
-            st.subheader("Perbandingan Sebelum vs Sesudah Tuning (Data Test)")
-            st.dataframe(comp_df, use_container_width=True, hide_index=True)
-        else:
-            st.info(
-                "Tekan tombol **Jalankan Optimasi Hyperparameter** untuk mencari kombinasi "
-                "hyperparameter terbaik `HistGradientBoostingRegressor`."
-            )
-
-    with tab_eval:
-        st.subheader("Perbandingan Model & Evaluasi Metric")
-        active_tuning = st.session_state.get("run_tuning", False)
-        with st.spinner("Melatih dan mengevaluasi model..."):
+    if st.session_state.get("run_tuning", False):
+        with st.spinner("Menjalankan RandomizedSearchCV..."):
             bundle = fit_all_models(
-                raw_df,
-                split_mode,
-                test_ratio,
-                use_pca_model,
-                n_pca_components,
-                run_tuning=active_tuning,
+                raw_df, split_mode, test_ratio, use_pca_model, n_pca_components, run_tuning=True
             )
+        st.success("Optimasi selesai dijalankan.")
+        info = bundle["tuning_info"]
+        st.subheader("Parameter Terbaik")
+        st.json(info["best_params"])
+        st.subheader("Ringkasan Hasil Cross-Validation")
+        st.dataframe(info["cv_table"], use_container_width=True, hide_index=True)
 
-        best_name = bundle["best_model_name"]
-        best_res = bundle["results"][best_name]
-
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Model Terbaik", best_name)
-        m2.metric("MAE Terbaik", f"{best_res['MAE']:.2f}")
-        m3.metric("RMSE Terbaik", f"{best_res['RMSE']:.2f}")
-        m4.metric("R² Terbaik", f"{best_res['R2']:.4f}")
-
-        st.dataframe(bundle["metrics_df"], use_container_width=True, hide_index=True)
-
-        fig_cmp, ax_cmp = plt.subplots(figsize=(8, 3.2))
-        mdf = bundle["metrics_df"].melt(id_vars="Model", value_vars=["MAE", "RMSE"])
-        sns.barplot(data=mdf, x="Model", y="value", hue="variable", palette="Set2", ax=ax_cmp)
-        ax_cmp.set_ylabel("Error (µg/m³)")
-        ax_cmp.set_title("Perbandingan MAE & RMSE Antar Model")
-        plt.xticks(rotation=15)
-        st.pyplot(fig_cmp)
-        plt.close(fig_cmp)
-
-        inspect_model = st.selectbox(
-            "Pilih model untuk diagnostik plot",
-            options=list(bundle["results"].keys()),
-            index=list(bundle["results"].keys()).index(best_name),
+        base_m = bundle["results"]["HistGradientBoosting"]
+        tuned_m = bundle["results"]["HistGradientBoosting (Tuned)"]
+        comp_df = pd.DataFrame(
+            {
+                "Kondisi": ["Default", "Tuned"],
+                "MAE": [round(base_m["MAE"], 2), round(tuned_m["MAE"], 2)],
+                "RMSE": [round(base_m["RMSE"], 2), round(tuned_m["RMSE"], 2)],
+                "R²": [round(base_m["R2"], 4), round(tuned_m["R2"], 4)],
+            }
         )
-        y_true = bundle["y_test"].values
-        y_pred = bundle["results"][inspect_model]["y_pred"]
-        residuals = y_true - y_pred
-
-        rng = np.random.default_rng(42)
-        s_idx = rng.choice(len(y_true), size=min(2000, len(y_true)), replace=False)
-
-        c_d1, c_d2 = st.columns(2)
-        with c_d1:
-            fig_ap, ax_ap = plt.subplots(figsize=(6, 4))
-            ax_ap.scatter(y_true[s_idx], y_pred[s_idx], alpha=0.35, s=14, color="#264653")
-            lim = float(max(y_true[s_idx].max(), y_pred[s_idx].max()))
-            ax_ap.plot([0, lim], [0, lim], "r--", linewidth=1.2, label="Garis Ideal")
-            ax_ap.set_xlabel("Actual pm2.5")
-            ax_ap.set_ylabel("Predicted pm2.5")
-            ax_ap.set_title(f"Actual vs Predicted ({inspect_model})")
-            ax_ap.legend()
-            st.pyplot(fig_ap)
-            plt.close(fig_ap)
-
-        with c_d2:
-            fig_res, ax_res = plt.subplots(figsize=(6, 4))
-            ax_res.scatter(y_pred[s_idx], residuals[s_idx], alpha=0.3, s=14, color="#E76F51")
-            ax_res.axhline(0, color="black", linestyle="--", linewidth=1)
-            ax_res.set_xlabel("Predicted pm2.5")
-            ax_res.set_ylabel("Residual (Actual - Predicted)")
-            ax_res.set_title(f"Residual Plot ({inspect_model})")
-            st.pyplot(fig_res)
-            plt.close(fig_res)
+        st.subheader("Perbandingan Sebelum vs Sesudah Tuning (Data Test)")
+        st.dataframe(comp_df, use_container_width=True, hide_index=True)
+    else:
+        st.info(
+            "Tekan tombol **Jalankan Optimasi Hyperparameter** untuk mencari kombinasi "
+            "hyperparameter terbaik `HistGradientBoostingRegressor`."
+        )
 
 
-# ==================== 5. PENERAPAN PREDIKSI ====================
-elif menu == "Penerapan Prediksi":
-    st.title("Penerapan Prediksi Konsentrasi PM2.5")
-
+def page_modeling():
+    st.title("Modelling & Evaluasi")
+    split_mode, test_ratio, use_pca_model, n_pca_components = get_model_config()
     active_tuning = st.session_state.get("run_tuning", False)
+
+    with st.spinner("Melatih dan mengevaluasi model..."):
+        bundle = fit_all_models(
+            raw_df, split_mode, test_ratio, use_pca_model, n_pca_components, run_tuning=active_tuning
+        )
+
+    best_name = bundle["best_model_name"]
+    best_res = bundle["results"][best_name]
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Model Terbaik", best_name)
+    m2.metric("MAE Terbaik", f"{best_res['MAE']:.2f}")
+    m3.metric("RMSE Terbaik", f"{best_res['RMSE']:.2f}")
+    m4.metric("R² Terbaik", f"{best_res['R2']:.4f}")
+
+    st.caption(
+        f"Split: `{split_mode}` | Data Train: {bundle['n_train']:,} | "
+        f"Data Test: {bundle['n_test']:,} | PCA: {'Aktif' if use_pca_model else 'Tidak aktif'}"
+    )
+    st.dataframe(bundle["metrics_df"], use_container_width=True, hide_index=True)
+
+    fig_cmp, ax_cmp = plt.subplots(figsize=(8, 3.2))
+    mdf = bundle["metrics_df"].melt(id_vars="Model", value_vars=["MAE", "RMSE"])
+    sns.barplot(data=mdf, x="Model", y="value", hue="variable", palette="Set2", ax=ax_cmp)
+    ax_cmp.set_ylabel("Error (µg/m³)")
+    ax_cmp.set_title("Perbandingan MAE & RMSE Antar Model")
+    plt.xticks(rotation=12)
+    st.pyplot(fig_cmp)
+    plt.close(fig_cmp)
+
+    inspect_model = st.selectbox(
+        "Pilih model untuk diagnostik plot",
+        options=list(bundle["results"].keys()),
+        index=list(bundle["results"].keys()).index(best_name),
+    )
+    y_true = bundle["y_test"].values
+    y_pred = bundle["results"][inspect_model]["y_pred"]
+    residuals = y_true - y_pred
+
+    rng = np.random.default_rng(42)
+    s_idx = rng.choice(len(y_true), size=min(2000, len(y_true)), replace=False)
+
+    c_d1, c_d2 = st.columns(2)
+    with c_d1:
+        fig_ap, ax_ap = plt.subplots(figsize=(6, 4))
+        ax_ap.scatter(y_true[s_idx], y_pred[s_idx], alpha=0.35, s=14, color="#264653")
+        lim = float(max(y_true[s_idx].max(), y_pred[s_idx].max()))
+        ax_ap.plot([0, lim], [0, lim], "r--", linewidth=1.2, label="Garis Ideal")
+        ax_ap.set_xlabel("Actual pm2.5")
+        ax_ap.set_ylabel("Predicted pm2.5")
+        ax_ap.set_title(f"Actual vs Predicted ({inspect_model})")
+        ax_ap.legend()
+        st.pyplot(fig_ap)
+        plt.close(fig_ap)
+
+    with c_d2:
+        fig_res, ax_res = plt.subplots(figsize=(6, 4))
+        ax_res.scatter(y_pred[s_idx], residuals[s_idx], alpha=0.3, s=14, color="#E76F51")
+        ax_res.axhline(0, color="black", linestyle="--", linewidth=1)
+        ax_res.set_xlabel("Predicted pm2.5")
+        ax_res.set_ylabel("Residual (Actual - Predicted)")
+        ax_res.set_title(f"Residual Plot ({inspect_model})")
+        st.pyplot(fig_res)
+        plt.close(fig_res)
+
+
+def page_predict_single():
+    st.title("Prediksi Satu Kondisi")
+    split_mode, test_ratio, use_pca_model, n_pca_components = get_model_config()
+    active_tuning = st.session_state.get("run_tuning", False)
+
     with st.spinner("Menyiapkan model terbaik..."):
         bundle = fit_all_models(
-            raw_df,
-            split_mode,
-            test_ratio,
-            use_pca_model,
-            n_pca_components,
-            run_tuning=active_tuning,
+            raw_df, split_mode, test_ratio, use_pca_model, n_pca_components, run_tuning=active_tuning
         )
     best_name = bundle["best_model_name"]
     best_pipeline = bundle["pipelines"][best_name]
-    st.caption(f"Model aktif untuk inferensi: **{best_name}** (MAE: {bundle['results'][best_name]['MAE']:.2f}, R²: {bundle['results'][best_name]['R2']:.4f})")
+    st.caption(
+        f"Model aktif: **{best_name}** | MAE: {bundle['results'][best_name]['MAE']:.2f} | "
+        f"R²: {bundle['results'][best_name]['R2']:.4f}"
+    )
 
-    tab_single, tab_batch = st.tabs(["Prediksi Satuan", "Prediksi Massal (Batch CSV)"])
+    with st.form("single_pred_form"):
+        i1, i2, i3 = st.columns(3)
+        with i1:
+            month = st.number_input("Bulan (1–12)", min_value=1, max_value=12, value=12)
+            day = st.number_input("Tanggal (1–31)", min_value=1, max_value=31, value=15)
+            hour = st.number_input("Jam (0–23)", min_value=0, max_value=23, value=20)
+            cbwd = st.selectbox("Arah Angin (cbwd)", options=["SE", "NW", "NE", "cv"])
+        with i2:
+            dewp = st.number_input("Titik Embun / DEWP (°C)", value=-5.0, step=1.0)
+            temp = st.number_input("Suhu / TEMP (°C)", value=2.0, step=1.0)
+            pres = st.number_input("Tekanan / PRES (hPa)", value=1020.0, step=1.0)
+        with i3:
+            iws = st.number_input("Kecepatan Angin Kumulatif / Iws (m/s)", min_value=0.0, value=5.0, step=1.0)
+            is_snow = st.number_input("Akumulasi Jam Salju / Is", min_value=0, value=0)
+            ir_rain = st.number_input("Akumulasi Jam Hujan / Ir", min_value=0, value=0)
+        submitted = st.form_submit_button("Prediksi PM2.5", type="primary")
 
-    with tab_single:
-        st.subheader("Input Kondisi Meteorologi")
-        with st.form("single_pred_form"):
-            i1, i2, i3 = st.columns(3)
-            with i1:
-                month = st.number_input("Bulan (1–12)", min_value=1, max_value=12, value=12)
-                day = st.number_input("Tanggal (1–31)", min_value=1, max_value=31, value=15)
-                hour = st.number_input("Jam (0–23)", min_value=0, max_value=23, value=20)
-                cbwd = st.selectbox("Arah Angin (cbwd)", options=["SE", "NW", "NE", "cv"])
-            with i2:
-                dewp = st.number_input("Titik Embun / DEWP (°C)", value=-5.0, step=1.0)
-                temp = st.number_input("Suhu / TEMP (°C)", value=2.0, step=1.0)
-                pres = st.number_input("Tekanan / PRES (hPa)", value=1020.0, step=1.0)
-            with i3:
-                iws = st.number_input("Kecepatan Angin Kumulatif / Iws (m/s)", min_value=0.0, value=5.0, step=1.0)
-                is_snow = st.number_input("Akumulasi Jam Salju / Is", min_value=0, value=0)
-                ir_rain = st.number_input("Akumulasi Jam Hujan / Ir", min_value=0, value=0)
-            submitted = st.form_submit_button("Prediksi PM2.5", type="primary")
-
-        if submitted:
-            row_df = pd.DataFrame(
-                [
-                    {
-                        "month": month,
-                        "day": day,
-                        "hour": hour,
-                        "DEWP": dewp,
-                        "TEMP": temp,
-                        "PRES": pres,
-                        "cbwd": cbwd,
-                        "Iws": iws,
-                        "Is": is_snow,
-                        "Ir": ir_rain,
-                    }
-                ]
-            )
-            pred_df = validate_and_predict_batch(best_pipeline, row_df)
-            pred_val = float(pred_df.loc[0, "Prediksi_PM2.5"])
-            category = str(pred_df.loc[0, "Kategori_Kualitas_Udara"])
-
-            r1, r2 = st.columns(2)
-            r1.metric("Prediksi Konsentrasi PM2.5", f"{pred_val:.2f} µg/m³")
-            r2.metric("Kategori Kualitas Udara", category)
-
-    with tab_batch:
-        st.subheader("Prediksi Massal dari File CSV")
-        template_cols = ["month", "day", "hour", "DEWP", "TEMP", "PRES", "cbwd", "Iws", "Is", "Ir"]
-        template_df = raw_df[template_cols].head(5)
-        st.download_button(
-            label="Unduh Template CSV",
-            data=template_df.to_csv(index=False).encode("utf-8"),
-            file_name="template_prediksi_pm25.csv",
-            mime="text/csv",
+    if submitted:
+        row_df = pd.DataFrame(
+            [
+                {
+                    "month": month,
+                    "day": day,
+                    "hour": hour,
+                    "DEWP": dewp,
+                    "TEMP": temp,
+                    "PRES": pres,
+                    "cbwd": cbwd,
+                    "Iws": iws,
+                    "Is": is_snow,
+                    "Ir": ir_rain,
+                }
+            ]
         )
+        pred_df = validate_and_predict_batch(best_pipeline, row_df)
+        pred_val = float(pred_df.loc[0, "Prediksi_PM2.5"])
+        category = str(pred_df.loc[0, "Kategori_Kualitas_Udara"])
 
-        uploaded_batch = st.file_uploader("Unggah file CSV untuk prediksi massal", type=["csv"])
-        if uploaded_batch is not None:
-            try:
-                batch_in = pd.read_csv(uploaded_batch)
-                batch_out = validate_and_predict_batch(best_pipeline, batch_in)
-                st.success(f"Prediksi massal selesai untuk {len(batch_out):,} baris.")
-                st.dataframe(batch_out.head(50), use_container_width=True)
-                st.download_button(
-                    label="Unduh Hasil Prediksi CSV",
-                    data=batch_out.to_csv(index=False).encode("utf-8"),
-                    file_name="hasil_prediksi_pm25.csv",
-                    mime="text/csv",
-                )
-            except ValueError as err:
-                st.error(str(err))
+        r1, r2 = st.columns(2)
+        r1.metric("Prediksi Konsentrasi PM2.5", f"{pred_val:.2f} µg/m³")
+        r2.metric("Kategori Kualitas Udara", category)
 
 
-# ==================== 6. KESIMPULAN & SARAN ====================
-elif menu == "Kesimpulan & Saran":
-    st.title("Kesimpulan & Saran")
-
+def page_predict_batch():
+    st.title("Prediksi Massal (CSV)")
+    split_mode, test_ratio, use_pca_model, n_pca_components = get_model_config()
     active_tuning = st.session_state.get("run_tuning", False)
+
+    with st.spinner("Menyiapkan model terbaik..."):
+        bundle = fit_all_models(
+            raw_df, split_mode, test_ratio, use_pca_model, n_pca_components, run_tuning=active_tuning
+        )
+    best_name = bundle["best_model_name"]
+    best_pipeline = bundle["pipelines"][best_name]
+    st.caption(
+        f"Model aktif: **{best_name}** | MAE: {bundle['results'][best_name]['MAE']:.2f} | "
+        f"R²: {bundle['results'][best_name]['R2']:.4f}"
+    )
+
+    template_cols = ["month", "day", "hour", "DEWP", "TEMP", "PRES", "cbwd", "Iws", "Is", "Ir"]
+    st.download_button(
+        label="Unduh Template CSV",
+        data=raw_df[template_cols].head(5).to_csv(index=False).encode("utf-8"),
+        file_name="template_prediksi_pm25.csv",
+        mime="text/csv",
+    )
+
+    uploaded_batch = st.file_uploader("Unggah file CSV untuk prediksi massal", type=["csv"])
+    if uploaded_batch is not None:
+        try:
+            batch_in = pd.read_csv(uploaded_batch)
+            batch_out = validate_and_predict_batch(best_pipeline, batch_in)
+            st.success(f"Prediksi massal selesai untuk {len(batch_out):,} baris.")
+            st.dataframe(batch_out.head(50), use_container_width=True)
+            st.download_button(
+                label="Unduh Hasil Prediksi CSV",
+                data=batch_out.to_csv(index=False).encode("utf-8"),
+                file_name="hasil_prediksi_pm25.csv",
+                mime="text/csv",
+            )
+        except ValueError as err:
+            st.error(str(err))
+
+
+def page_conclusion():
+    st.title("Kesimpulan & Saran")
+    split_mode, test_ratio, use_pca_model, n_pca_components = get_model_config()
+    active_tuning = st.session_state.get("run_tuning", False)
+
     bundle = fit_all_models(
-        raw_df,
-        split_mode,
-        test_ratio,
-        use_pca_model,
-        n_pca_components,
-        run_tuning=active_tuning,
+        raw_df, split_mode, test_ratio, use_pca_model, n_pca_components, run_tuning=active_tuning
     )
     best_name = bundle["best_model_name"]
     best_res = bundle["results"][best_name]
@@ -896,14 +880,49 @@ elif menu == "Kesimpulan & Saran":
     st.subheader("Kesimpulan Utama")
     st.markdown(
         f"1. **Kualitas Data:** Dataset berisi **43.824 observasi** (2010–2014) tanpa duplikat, dengan **2.067 missing values (4,72%)** yang seluruhnya berada pada kolom target `pm2.5`.\n"
-        f"2. **Pola Kualitas Udara:** Rata-rata konsentrasi `pm2.5` mencapai **{raw_df[TARGET_COL].mean():.2f} µg/m³** dengan variasi musiman dan arah angin yang kuat (arah angin `NW` cenderung berkaitan dengan konsentrasi polutan lebih rendah dibanding kondisi angin tenang `cv` atau `SE`).\n"
-        f"3. **Performa Model:** Dengan skema `{split_mode}`, model linear baseline (`LinearRegression`) menghasilkan **MAE = {lin_res['MAE']:.2f}**, **RMSE = {lin_res['RMSE']:.2f}**, dan **R² = {lin_res['R2']:.4f}**. Model terbaik pada konfigurasi saat ini adalah **{best_name}** dengan **MAE = {best_res['MAE']:.2f}**, **RMSE = {best_res['RMSE']:.2f}**, dan **R² = {best_res['R2']:.4f}**.\n"
-        "4. **Reduksi Dimensi & Optimasi:** PCA membantu memetakan struktur variansi fitur numerik, namun untuk dataset berdimensi rendah seperti ini penggunaan fitur asli tanpa kompresi berlebih umumnya menjaga akurasi model berbasis boosting lebih baik. Optimasi hyperparameter dengan `RandomizedSearchCV` + `TimeSeriesSplit` menjaga peningkatan performa tanpa mengorbankan urutan waktu."
+        f"2. **Pola Kualitas Udara:** Rata-rata konsentrasi `pm2.5` mencapai **{raw_df[TARGET_COL].mean():.2f} µg/m³** dengan variasi musiman dan arah angin yang kuat (`NW` rata-rata `70,13`, `NE` `90,18`, `SE` `110,82`, dan `cv` `126,15` µg/m³).\n"
+        f"3. **Performa Model:** Dengan skema `{split_mode}`, baseline `LinearRegression` menghasilkan **MAE = {lin_res['MAE']:.2f}**, **RMSE = {lin_res['RMSE']:.2f}**, dan **R² = {lin_res['R2']:.4f}**. Model terbaik pada konfigurasi saat ini adalah **{best_name}** dengan **MAE = {best_res['MAE']:.2f}**, **RMSE = {best_res['RMSE']:.2f}**, dan **R² = {best_res['R2']:.4f}**.\n"
+        "4. **Reduksi Dimensi & Optimasi:** PCA membutuhkan 8 komponen untuk mempertahankan ≥90% variansi dari 11 fitur numerik siklikal. Optimasi `RandomizedSearchCV` dengan `TimeSeriesSplit` menjaga peningkatan performa tanpa melanggar urutan waktu."
     )
 
     st.subheader("Keterbatasan & Saran Pengembangan")
     st.markdown(
-        "- **Penambahan Fitur Lag & Rolling Statistics:** Prediksi polusi udara per jam akan jauh lebih akurat apabila menyertakan nilai historis `pm2.5` (misalnya `lag_1`, `lag_6`, `lag_24`, dan `rolling_mean_24h`).\n"
-        "- **Eksplorasi Model Time Series Lanjutan:** Pertimbangkan `LightGBM`, `XGBoost`, atau model sequence (`LSTM`/`GRU`) untuk menangkap ketergantungan temporal jangka panjang.\n"
-        "- **Integrasi Data Eksternal:** Menggabungkan variabel polutan pendukung (SO₂, NO₂, CO, O₃) serta data aktivitas lalu lintas/industri dapat menurunkan error prediksi pada puncak polusi ekstrem."
+        "- **Penambahan Fitur Lag & Rolling Statistics:** Prediksi polusi per jam akan lebih akurat apabila menyertakan nilai historis `pm2.5` (misalnya `lag_1`, `lag_6`, `lag_24`, dan `rolling_mean_24h`).\n"
+        "- **Eksplorasi Model Time Series Lanjutan:** Pertimbangkan `LightGBM`, `XGBoost`, atau model sequence (`LSTM`/`GRU`) untuk menangkap dependensi temporal jangka panjang.\n"
+        "- **Integrasi Data Eksternal:** Menggabungkan variabel polutan pendukung (SO₂, NO₂, CO, O₃) serta data aktivitas lalu lintas/industri dapat menurunkan error pada puncak polusi ekstrem."
     )
+
+
+# ==================== NAVIGASI SIDEBAR TERKELOMPOK ====================
+nav = st.navigation(
+    {
+        "Pengantar": [
+            st.Page(page_beranda, title="Beranda", icon=":material/home:", default=True),
+            st.Page(page_dataset, title="Tentang Dataset", icon=":material/database:"),
+            st.Page(page_eda, title="Eksplorasi Data (EDA)", icon=":material/bar_chart:"),
+        ],
+        "Pengolahan & Model": [
+            st.Page(page_preprocessing, title="Preprocessing", icon=":material/tune:"),
+            st.Page(page_pca, title="Reduksi Dimensi (PCA)", icon=":material/scatter_plot:"),
+            st.Page(page_optimization, title="Teknik Optimasi (HGBR)", icon=":material/auto_fix_high:"),
+            st.Page(page_modeling, title="Modelling & Evaluasi", icon=":material/model_training:"),
+        ],
+        "Penerapan": [
+            st.Page(page_predict_single, title="Prediksi Satu Kondisi", icon=":material/air:"),
+            st.Page(page_predict_batch, title="Prediksi Massal (CSV)", icon=":material/upload_file:"),
+            st.Page(page_conclusion, title="Kesimpulan & Saran", icon=":material/check_circle:"),
+        ],
+    }
+)
+
+# Footer identitas di bagian bawah sidebar
+with st.sidebar:
+    st.divider()
+    st.caption(
+        "**Tugas Machine Learning**  \n"
+        "Air Quality (Beijing PM2.5)  \n\n"
+        "Dibuat oleh:  \n"
+        "**Rasyid Akmal (241011403051)**"
+    )
+
+nav.run()
